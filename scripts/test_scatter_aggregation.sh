@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -o pipefail
 
-# ============================================================
-# Scatter Query Aggregation Test Suite
-# ============================================================
-
-PG_USER="tomato"
+PG_USER="${PG_USER:-$(whoami)}"
 PG_HOST="localhost"
 PG_PORT="5432"
 SHARD0_DB="vscale_shard0"
@@ -81,9 +77,6 @@ check_json() {
   fi
 }
 
-# ============================================================
-# 1. Databases
-# ============================================================
 info "=== 1. Setting up databases ==="
 createdb -U "$PG_USER" -h "$PG_HOST" -p "$PG_PORT" "$SHARD0_DB" 2>/dev/null || true
 createdb -U "$PG_USER" -h "$PG_HOST" -p "$PG_PORT" "$SHARD1_DB" 2>/dev/null || true
@@ -108,9 +101,6 @@ psql -U "$PG_USER" -h "$PG_HOST" -p "$PG_PORT" -d "$SHARD1_DB" -c \
 
 green "  Databases ready"
 
-# ============================================================
-# 2. etcd + tablets + vtgate
-# ============================================================
 info "=== 2. Starting services ==="
 if nc -z localhost 2379 2>/dev/null; then info "  etcd running"; else
   etcd > "$LOG_DIR/etcd.log" 2>&1 &
@@ -148,9 +138,6 @@ PIDS+=($!)
 wait_for_port "$VTGATE_ADDR" "vtgate" || { cat "$LOG_DIR/vtgate.log"; exit 1; }
 sleep 2
 
-# ============================================================
-# 3. Tests
-# ============================================================
 echo ""
 info "=== 3. Running scatter aggregation tests ==="
 
@@ -176,7 +163,6 @@ check_json "LIMIT 3 OFFSET 2 first id=3" "$out" '.results[0].rows[0].values[0]' 
 check_json "LIMIT 3 OFFSET 2 second id=4" "$out" '.results[0].rows[1].values[0]' "4"
 check_json "LIMIT 3 OFFSET 2 third id=5001" "$out" '.results[0].rows[2].values[0]' "5001"
 
-# Also verify OFFSET alone works
 out=$(gcall "$VTGATE_ADDR" Execute '{"sql":"SELECT * FROM users ORDER BY id OFFSET 2"}')
 check_json "OFFSET 2 returns 6 rows" "$out" '.results[0].rows | length' "6"
 check_json "OFFSET 2 first id=3" "$out" '.results[0].rows[0].values[0]' "3"
@@ -209,7 +195,6 @@ check_json "MIN(score) = 70" "$out" '.results[0].rows[0].values[0]' "70"
 echo ""
 info "-- Regression: plain scatter still works --"
 out=$(gcall "$VTGATE_ADDR" Execute '{"sql":"SELECT * FROM users"}')
-# Plain scatter returns one QueryResult per shard → count across all results
 check_json "plain scatter row count = 8" "$out" '([.results[].rows[]] | length)' "8"
 
 echo ""

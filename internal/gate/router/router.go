@@ -2,15 +2,17 @@ package router
 
 import (
 	"fmt"
+	"github.com/auxten/postgresql-parser/pkg/sql/sem/tree"
 	"log"
+	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
 
 	"github.com/auxten/postgresql-parser/pkg/sql/parser"
 
-	ourparser "github.com/Anmol202005/VScale/internal/parser"
 	"github.com/Anmol202005/VScale/internal/gate/client"
+	ourparser "github.com/Anmol202005/VScale/internal/parser"
 	"github.com/Anmol202005/VScale/internal/topology"
 	"github.com/Anmol202005/VScale/internal/vschema"
 )
@@ -27,7 +29,7 @@ type RouteResult struct {
 	Tablets   []*client.TabletClient
 	Scatter   bool
 	TxControl bool
-	Write     bool 
+	Write     bool
 }
 
 type shardGroup struct {
@@ -42,8 +44,6 @@ type shardGroup struct {
 func (sg *shardGroup) contains(key int64) bool {
 	return key >= sg.keyRangeStart && key < sg.keyRangeEnd
 }
-
-
 
 type Router struct {
 	mu sync.RWMutex
@@ -67,10 +67,12 @@ func NewRouter(vs *vschema.VSchema) *Router {
 	}
 }
 
-
 func (r *Router) Sync(tablets []topology.Tablet) {
 	want := make(map[string]topology.Tablet, len(tablets))
 	for _, t := range tablets {
+		if t.Keyspace != r.vs.Keyspace || (t.Type != "PRIMARY" && t.Type != "REPLICA" && t.Type != "RDONLY") {
+			continue
+		}
 		want[t.Addr] = t
 	}
 
@@ -94,8 +96,8 @@ func (r *Router) Sync(tablets []topology.Tablet) {
 		}
 	}
 
-	for key, g := range newGroups {
-		_ = key 
+	for _, g := range newGroups {
+		sort.Slice(g.replicas, func(i, j int) bool { return g.replicas[i].Addr < g.replicas[j].Addr })
 		if g.primary.Addr != "" {
 			if g.keyRangeStart == 0 && g.keyRangeEnd == 0 {
 				g.keyRangeStart = g.primary.KeyRangeStart
@@ -138,6 +140,7 @@ func (r *Router) Sync(tablets []topology.Tablet) {
 	for k := range newGroups {
 		r.orderedKeys = append(r.orderedKeys, k)
 	}
+	sort.Strings(r.orderedKeys)
 }
 
 func (r *Router) Route(query string, inTransaction bool) (RouteResult, error) {
@@ -149,8 +152,11 @@ func (r *Router) Route(query string, inTransaction bool) (RouteResult, error) {
 	}
 
 	stmts, err := parser.Parse(query)
-	if err != nil || len(stmts) == 0 {
-		return r.scatterResult(QueryTypeRead, inTransaction), nil
+	if err != nil {
+		return RouteResult{}, fmt.Errorf("router: invalid SQL: %w", err)
+	}
+	if len(stmts) != 1 {
+		return RouteResult{}, fmt.Errorf("router: exactly one statement is required")
 	}
 	stmt := stmts[0]
 
@@ -166,11 +172,20 @@ func (r *Router) Route(query string, inTransaction bool) (RouteResult, error) {
 
 	table, err := ourparser.GetTableName(stmt)
 	if err != nil {
-		return r.scatterResult(qtype, inTransaction), nil
+		return r.routeScatter(qtype, inTransaction)
 	}
 
 	if table != "" {
 		if shardCol, sharded := r.vs.ShardKeyColumn(table); sharded {
+			if update, ok := stmt.AST.(*tree.Update); ok {
+				for _, expr := range update.Exprs {
+					for _, name := range expr.Names {
+						if string(name) == shardCol {
+							return RouteResult{}, fmt.Errorf("router: updating the shard key %q is not supported", shardCol)
+						}
+					}
+				}
+			}
 			if valStr, found := ourparser.EqualityValue(stmt, shardCol); found {
 				key, err := strconv.ParseInt(valStr, 10, 64)
 				if err == nil {
@@ -180,12 +195,23 @@ func (r *Router) Route(query string, inTransaction bool) (RouteResult, error) {
 							Write:   isWrite,
 						}, nil
 					}
+					return RouteResult{}, fmt.Errorf("router: no available tablet for shard key %d", key)
 				}
+			}
+			if _, ok := stmt.AST.(*tree.Insert); ok {
+				return RouteResult{}, fmt.Errorf("router: sharded INSERT requires one row with a literal integer %q", shardCol)
 			}
 		}
 	}
+	return r.routeScatter(qtype, inTransaction)
+}
 
-	return r.scatterResult(qtype, inTransaction), nil
+func (r *Router) routeScatter(qtype QueryType, inTransaction bool) (RouteResult, error) {
+	result := r.scatterResult(qtype, inTransaction)
+	if len(result.Tablets) != len(r.orderedKeys) {
+		return RouteResult{}, fmt.Errorf("router: one or more shards have no available tablet")
+	}
+	return result, nil
 }
 
 func (r *Router) PickOneForRead(g *shardGroup) *client.TabletClient {

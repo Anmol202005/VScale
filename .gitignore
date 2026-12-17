@@ -1,12 +1,12 @@
-bin/
-dist/
+/bin/
+/dist/
+/gate
+/tablet
 *.log
 *.out
 .env
-coverage.out
 .idea/
 .vscode/
 .DS_Store
 default.etcd/
-test_logs/
-docs/
+/test_logs/

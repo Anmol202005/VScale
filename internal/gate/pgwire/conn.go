@@ -7,11 +7,12 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgproto3/v2"
 
-	ourparser "github.com/Anmol202005/VScale/internal/parser"
 	"github.com/Anmol202005/VScale/internal/gate/gateway"
+	ourparser "github.com/Anmol202005/VScale/internal/parser"
 	pb "github.com/Anmol202005/VScale/proto/tablet"
 )
 
@@ -25,12 +26,14 @@ const (
 )
 
 type Conn struct {
-	conn    net.Conn
-	backend *pgproto3.Backend
-	gw      *gateway.Gateway
-	txID    int64
-	ctx     context.Context
-	cancel  context.CancelFunc
+	conn           net.Conn
+	backend        *pgproto3.Backend
+	gw             *gateway.Gateway
+	txID           int64
+	txFailed       bool
+	extendedFailed bool
+	ctx            context.Context
+	cancel         context.CancelFunc
 }
 
 func NewConn(nc net.Conn, gw *gateway.Gateway) *Conn {
@@ -65,6 +68,13 @@ func (c *Conn) Run() {
 			return
 		}
 
+		if c.extendedFailed {
+			switch msg.(type) {
+			case *pgproto3.Sync, *pgproto3.Terminate:
+			default:
+				continue
+			}
+		}
 		switch m := msg.(type) {
 		case *pgproto3.Query:
 			if err := c.handleQuery(string(m.String)); err != nil {
@@ -73,14 +83,19 @@ func (c *Conn) Run() {
 			}
 		case *pgproto3.Terminate:
 			return
-		case *pgproto3.Parse:
-			c.sendParseComplete()
-		case *pgproto3.Bind:
-			c.sendBindComplete()
-		case *pgproto3.Execute:
-			c.sendError(fmt.Errorf("prepared statements not yet supported"))
+		case *pgproto3.Parse, *pgproto3.Bind, *pgproto3.Describe, *pgproto3.Execute:
+			c.extendedFailed = true
+			if c.txID != 0 {
+				c.txFailed = true
+			}
+			if err := c.backend.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "0A000", Message: "extended query protocol is not supported; use simple query mode"}); err != nil {
+				return
+			}
 		case *pgproto3.Sync:
-			c.sendReadyForQuery()
+			c.extendedFailed = false
+			if err := c.sendReadyForQuery(); err != nil {
+				return
+			}
 		case *pgproto3.Close:
 			c.sendCloseComplete()
 		default:
@@ -125,7 +140,10 @@ func (c *Conn) handleStartup() error {
 func (c *Conn) handleQuery(sql string) error {
 	sql = strings.TrimSpace(sql)
 	if sql == "" {
-		return c.backend.Send(&pgproto3.EmptyQueryResponse{})
+		if err := c.backend.Send(&pgproto3.EmptyQueryResponse{}); err != nil {
+			return err
+		}
+		return c.sendReadyForQuery()
 	}
 
 	stmts, err := ourparser.Parse(sql)
@@ -133,33 +151,38 @@ func (c *Conn) handleQuery(sql string) error {
 		return c.sendError(err)
 	}
 	if len(stmts) == 0 {
-		return c.backend.Send(&pgproto3.EmptyQueryResponse{})
+		if err := c.backend.Send(&pgproto3.EmptyQueryResponse{}); err != nil {
+			return err
+		}
+		return c.sendReadyForQuery()
 	}
 
 	for _, stmt := range stmts {
+		if c.txFailed && !ourparser.IsRollback(stmt) && !ourparser.IsCommit(stmt) {
+			return c.sendError(fmt.Errorf("current transaction is aborted; issue ROLLBACK"))
+		}
 
 		if ourparser.IsBegin(stmt) {
 			if err := c.handleBegin(); err != nil {
-				return err
+				return c.sendError(err)
 			}
 			continue
 		}
 
 		if ourparser.IsCommit(stmt) {
 			if err := c.handleCommit(); err != nil {
-				return err
+				return c.sendError(err)
 			}
 			continue
 		}
 
 		if ourparser.IsRollback(stmt) {
 			if err := c.handleRollback(); err != nil {
-				return err
+				return c.sendError(err)
 			}
 			continue
 		}
 
-		// Use the raw SQL for this individual statement so routing works.
 		resp, err := c.gw.Execute(c.ctx, &pb.QueryRequest{Sql: stmt.SQL, TransactionId: c.txID})
 		if err != nil {
 			return c.sendError(err)
@@ -181,31 +204,43 @@ func (c *Conn) handleQuery(sql string) error {
 func (c *Conn) handleBegin() error {
 	resp, err := c.gw.Execute(c.ctx, &pb.QueryRequest{Sql: "BEGIN", TransactionId: c.txID})
 	if err != nil {
-		return c.sendError(err)
+		return err
 	}
 	c.txID = resp.TransactionId
+	c.txFailed = false
 
 	cc := &pgproto3.CommandComplete{CommandTag: []byte("BEGIN")}
 	return c.backend.Send(cc)
 }
 
 func (c *Conn) handleCommit() error {
+	if c.txFailed {
+		return c.handleRollback()
+	}
+	if c.txID == 0 {
+		return c.backend.Send(&pgproto3.CommandComplete{CommandTag: []byte("COMMIT")})
+	}
 	resp, err := c.gw.Execute(c.ctx, &pb.QueryRequest{Sql: "COMMIT", TransactionId: c.txID})
 	if err != nil {
-		return c.sendError(err)
+		return err
 	}
 	c.txID = resp.TransactionId
+	c.txFailed = false
 
 	cc := &pgproto3.CommandComplete{CommandTag: []byte("COMMIT")}
 	return c.backend.Send(cc)
 }
 
 func (c *Conn) handleRollback() error {
+	if c.txID == 0 {
+		return c.backend.Send(&pgproto3.CommandComplete{CommandTag: []byte("ROLLBACK")})
+	}
 	resp, err := c.gw.Execute(c.ctx, &pb.QueryRequest{Sql: "ROLLBACK", TransactionId: c.txID})
 	if err != nil {
-		return c.sendError(err)
+		return err
 	}
 	c.txID = resp.TransactionId
+	c.txFailed = false
 
 	cc := &pgproto3.CommandComplete{CommandTag: []byte("ROLLBACK")}
 	return c.backend.Send(cc)
@@ -215,20 +250,27 @@ func (c *Conn) sendResult(qr *pb.QueryResult) error {
 	tag := commandTag(qr.Sql)
 
 	if len(qr.Columns) == 0 {
-		cc := &pgproto3.CommandComplete{CommandTag: []byte(fmt.Sprintf("%s %d", tag, qr.RowsAffected))}
+		command := tag
+		switch tag {
+		case "INSERT":
+			command = fmt.Sprintf("INSERT 0 %d", qr.RowsAffected)
+		case "UPDATE", "DELETE", "COPY", "SELECT":
+			command = fmt.Sprintf("%s %d", tag, qr.RowsAffected)
+		}
+		cc := &pgproto3.CommandComplete{CommandTag: []byte(command)}
 		return c.backend.Send(cc)
 	}
 
 	fields := make([]pgproto3.FieldDescription, len(qr.Columns))
 	for i, col := range qr.Columns {
 		fields[i] = pgproto3.FieldDescription{
-			Name:         []byte(col),
-			TableOID:     0,
+			Name:                 []byte(col),
+			TableOID:             0,
 			TableAttributeNumber: 0,
-			DataTypeOID:  inferOID(qr, i),
-			DataTypeSize: -1,
-			TypeModifier: -1,
-			Format:       0,
+			DataTypeOID:          inferOID(qr, i),
+			DataTypeSize:         -1,
+			TypeModifier:         -1,
+			Format:               0,
 		}
 	}
 
@@ -239,7 +281,9 @@ func (c *Conn) sendResult(qr *pb.QueryResult) error {
 	for _, row := range qr.Rows {
 		dr := &pgproto3.DataRow{Values: make([][]byte, len(row.Values))}
 		for i, v := range row.Values {
-			dr.Values[i] = []byte(v)
+			if v != "<nil>" {
+				dr.Values[i] = []byte(v)
+			}
 		}
 		if err := c.backend.Send(dr); err != nil {
 			return err
@@ -263,7 +307,14 @@ func (c *Conn) sendParameterStatus(name, value string) error {
 }
 
 func (c *Conn) sendReadyForQuery() error {
-	return c.backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+	status := byte('I')
+	if c.txID != 0 {
+		status = 'T'
+		if c.txFailed {
+			status = 'E'
+		}
+	}
+	return c.backend.Send(&pgproto3.ReadyForQuery{TxStatus: status})
 }
 
 func (c *Conn) sendReadyForQueryTx() error {
@@ -283,6 +334,9 @@ func (c *Conn) sendCloseComplete() error {
 }
 
 func (c *Conn) sendError(err error) error {
+	if c.txID != 0 {
+		c.txFailed = true
+	}
 	msg := &pgproto3.ErrorResponse{
 		Severity: "ERROR",
 		Code:     "XX000",
@@ -295,6 +349,11 @@ func (c *Conn) sendError(err error) error {
 }
 
 func (c *Conn) close() {
+	if c.txID != 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _ = c.gw.Execute(ctx, &pb.QueryRequest{Sql: "ROLLBACK", TransactionId: c.txID})
+		cancel()
+	}
 	c.cancel()
 	c.conn.Close()
 }
@@ -326,6 +385,9 @@ func isNetClosed(err error) bool {
 
 func inferOID(qr *pb.QueryResult, colIdx int) uint32 {
 	if len(qr.Rows) == 0 {
+		return pgTypeText
+	}
+	if colIdx >= len(qr.Rows[0].Values) {
 		return pgTypeText
 	}
 	v := qr.Rows[0].Values[colIdx]

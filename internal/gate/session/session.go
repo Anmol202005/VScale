@@ -3,6 +3,7 @@ package session
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,7 @@ type Manager struct {
 
 	idleTimeout time.Duration
 	stopReaper  chan struct{}
+	closeOnce   sync.Once
 }
 
 func NewManager(idleTimeout time.Duration) *Manager {
@@ -53,7 +55,7 @@ func NewManager(idleTimeout time.Duration) *Manager {
 }
 
 func (m *Manager) Close() {
-	close(m.stopReaper)
+	m.closeOnce.Do(func() { close(m.stopReaper) })
 }
 
 func (m *Manager) Create() *Session {
@@ -164,7 +166,11 @@ func (s *Session) IsStale(timeout time.Duration) bool {
 }
 
 func (m *Manager) reapLoop() {
-	ticker := time.NewTicker(m.idleTimeout / 2)
+	interval := m.idleTimeout / 2
+	if interval <= 0 {
+		interval = time.Nanosecond
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -178,16 +184,15 @@ func (m *Manager) reapLoop() {
 }
 
 func (m *Manager) reapOnce() {
-	var stale []int64
-	m.mu.RLock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for id, s := range m.sessions {
-		if s.IsStale(m.idleTimeout) {
-			stale = append(stale, id)
+		s.mu.RLock()
+		stale := time.Since(s.lastUsed) > m.idleTimeout && s.State != InTransaction
+		s.mu.RUnlock()
+		if stale {
+			delete(m.sessions, id)
 		}
-	}
-	m.mu.RUnlock()
-	for _, id := range stale {
-		m.Remove(id)
 	}
 }
 
@@ -233,6 +238,7 @@ func (m *Manager) Summary() SessionsOverview {
 		for addr := range s.ShardTxIDs {
 			addrs = append(addrs, addr)
 		}
+		sort.Strings(addrs)
 		result.Sessions = append(result.Sessions, SessionSummary{
 			ID:         s.ID,
 			State:      stateStr,
@@ -243,5 +249,6 @@ func (m *Manager) Summary() SessionsOverview {
 	}
 	result.Count = len(m.sessions)
 	m.mu.RUnlock()
+	sort.Slice(result.Sessions, func(i, j int) bool { return result.Sessions[i].ID < result.Sessions[j].ID })
 	return result
 }

@@ -34,6 +34,7 @@ type TxManager struct {
 
 	idleTimeout time.Duration
 	stopReaper  chan struct{}
+	closeOnce   sync.Once
 }
 
 func NewTxManager(p *pool.Pool, idleTimeout time.Duration) *TxManager {
@@ -51,7 +52,20 @@ func NewTxManager(p *pool.Pool, idleTimeout time.Duration) *TxManager {
 }
 
 func (m *TxManager) Close() {
-	close(m.stopReaper)
+	m.closeOnce.Do(func() {
+		close(m.stopReaper)
+		m.mu.Lock()
+		ids := make([]int64, 0, len(m.txns))
+		for id := range m.txns {
+			ids = append(ids, id)
+		}
+		m.mu.Unlock()
+		for _, id := range ids {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = m.Rollback(ctx, id)
+			cancel()
+		}
+	})
 }
 
 func (m *TxManager) Begin(ctx context.Context) (int64, error) {
@@ -186,7 +200,11 @@ func (m *TxManager) Rollback(ctx context.Context, id int64) error {
 }
 
 func (m *TxManager) reapLoop() {
-	ticker := time.NewTicker(m.idleTimeout / 2)
+	interval := m.idleTimeout / 2
+	if interval <= 0 {
+		interval = time.Nanosecond
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -205,7 +223,10 @@ func (m *TxManager) reapOnce() {
 	m.mu.Lock()
 	now := time.Now()
 	for id, t := range m.txns {
-		if now.Sub(t.lastUsed) > m.idleTimeout {
+		t.mu.Lock()
+		expired := now.Sub(t.lastUsed) > m.idleTimeout
+		t.mu.Unlock()
+		if expired {
 			stale = append(stale, id)
 		}
 	}

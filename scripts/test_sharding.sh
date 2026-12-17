@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# ============================================================
-# Config - adjust paths/flags to match your actual setup
-# ============================================================
-PG_USER="tomato"
+PG_USER="${PG_USER:-$(whoami)}"
 PG_HOST="localhost"
 PG_PORT="5432"
 SHARD0_DB="vscale_shard0"
@@ -27,9 +24,6 @@ mkdir -p "$LOG_DIR"
 
 PIDS=()
 
-# ============================================================
-# Helpers
-# ============================================================
 green() { echo -e "\033[32m$1\033[0m"; }
 red()   { echo -e "\033[31m$1\033[0m"; }
 info()  { echo -e "\033[36m$1\033[0m"; }
@@ -70,7 +64,6 @@ gcall() {
   grpcurl -plaintext -d "$data" "$addr" "tablet.TabletService/$method" 2>&1
 }
 
-# Extract transactionId from grpcurl JSON output
 extract_txid() {
   local json="$1"
   echo "$json" | jq -r '.transactionId // 0'
@@ -93,9 +86,6 @@ check() {
   fi
 }
 
-# ============================================================
-# 1. Postgres databases - create if missing, reset tables
-# ============================================================
 info "=== 1. Setting up Postgres databases ==="
 
 createdb -U "$PG_USER" -h "$PG_HOST" -p "$PG_PORT" "$SHARD0_DB" 2>/dev/null || true
@@ -108,9 +98,6 @@ psql -U "$PG_USER" -h "$PG_HOST" -p "$PG_PORT" -d "$SHARD1_DB" -c \
 
 green "  Databases ready: $SHARD0_DB, $SHARD1_DB"
 
-# ============================================================
-# 2. etcd
-# ============================================================
 info "=== 2. Starting etcd ==="
 if nc -z localhost 2379 2>/dev/null; then
   info "  etcd already running, reusing it"
@@ -120,12 +107,8 @@ else
   wait_for_port "localhost:2379" "etcd" || exit 1
 fi
 
-# clear any stale tablet registrations from previous runs
 etcdctl del "$ETCD_PREFIX" --prefix > /dev/null 2>&1 || true
 
-# ============================================================
-# 3. Tablets
-# ============================================================
 info "=== 3. Starting tablet 1 (shard-0, keys [0,5000)) ==="
 DATABASE_URL="postgres://${PG_USER}@${PG_HOST}:${PG_PORT}/${SHARD0_DB}" \
 ETCD_ENDPOINTS="$ETCD_ENDPOINTS" ETCD_PREFIX="$ETCD_PREFIX" \
@@ -149,12 +132,8 @@ PIDS+=($!)
 wait_for_port "$TABLET1_ADDR" "tablet1" || { cat "$LOG_DIR/tablet1.log"; exit 1; }
 wait_for_port "$TABLET2_ADDR" "tablet2" || { cat "$LOG_DIR/tablet2.log"; exit 1; }
 
-# give tablets a moment to finish etcd registration after port opens
 sleep 1
 
-# ============================================================
-# 4. vtgate
-# ============================================================
 info "=== 4. Starting vtgate ==="
 VTGATE_PORT="$VTGATE_PORT" ETCD_ENDPOINTS="$ETCD_ENDPOINTS" \
 ETCD_PREFIX="$ETCD_PREFIX" VSCHEMA_PATH="$VSCHEMA_PATH" \
@@ -163,12 +142,8 @@ PIDS+=($!)
 
 wait_for_port "$VTGATE_ADDR" "vtgate" || { cat "$LOG_DIR/vtgate.log"; exit 1; }
 
-# give vtgate's etcd watch a moment to pick up both tablets
 sleep 2
 
-# ============================================================
-# 5. Run tests
-# ============================================================
 echo ""
 info "=== 5. Running tests ==="
 
@@ -232,7 +207,6 @@ check "INSERT in transaction" "$out" "rowsAffected"
 out=$(gcall "$VTGATE_ADDR" Execute "{\"sql\":\"COMMIT\", \"transactionId\": $TXID}")
 check "COMMIT succeeds" "$out" "COMMIT"
 
-# Verify Charlie landed in shard-0 (id=300 in [0,5000))
 out=$(gcall "$TABLET1_ADDR" Execute '{"sql":"SELECT * FROM users WHERE id = 300"}')
 check "Charlie in tablet1" "$out" "Charlie"
 out=$(gcall "$TABLET2_ADDR" Execute '{"sql":"SELECT * FROM users WHERE id = 300"}')
@@ -271,7 +245,6 @@ fi
 
 echo ""
 info "-- Multi-shard transaction via vtgate --"
-# Clear tables first
 psql -U "$PG_USER" -h "$PG_HOST" -p "$PG_PORT" -d "$SHARD0_DB" -c "DELETE FROM users;" >/dev/null 2>&1
 psql -U "$PG_USER" -h "$PG_HOST" -p "$PG_PORT" -d "$SHARD1_DB" -c "DELETE FROM users;" >/dev/null 2>&1
 
@@ -313,9 +286,6 @@ else
   PASS=$((PASS+1))
 fi
 
-# ============================================================
-# 6. Summary
-# ============================================================
 echo ""
 echo "=================================="
 green "PASSED: $PASS"

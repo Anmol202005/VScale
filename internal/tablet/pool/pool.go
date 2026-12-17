@@ -6,7 +6,7 @@ import (
 )
 
 type Pool struct {
-	db *pgxpool.Pool
+	db       *pgxpool.Pool
 	maxConns int32
 }
 
@@ -35,8 +35,8 @@ func (p *Pool) GetDB() *pgxpool.Pool {
 }
 
 func (p *Pool) Close() {
-	if p.db != nil {	
-	    p.db.Close()
+	if p.db != nil {
+		p.db.Close()
 	}
 }
 

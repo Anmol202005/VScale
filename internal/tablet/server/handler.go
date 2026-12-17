@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
+	"time"
 
-	pb "github.com/Anmol202005/VScale/proto/tablet"
 	"github.com/Anmol202005/VScale/internal/tablet/executor"
 	"github.com/Anmol202005/VScale/internal/tablet/metadata"
+	pb "github.com/Anmol202005/VScale/proto/tablet"
 )
 
 type TabletHandler struct {
@@ -48,7 +50,7 @@ func (h *TabletHandler) Execute(
 			pbRow := &pb.Row{}
 
 			for _, value := range row {
-				pbRow.Values = append(pbRow.Values, fmt.Sprintf("%v", value))
+				pbRow.Values = append(pbRow.Values, wireValue(value))
 			}
 
 			queryResult.Rows = append(queryResult.Rows, pbRow)
@@ -102,4 +104,19 @@ func (h *TabletHandler) Health(ctx context.Context, req *pb.HealthRequest) (*pb.
 		Alias:      h.meta.Alias(),
 		MaxConns:   h.meta.MaxConns,
 	}, nil
+}
+
+func wireValue(value any) string {
+	if value == nil {
+		return "<nil>"
+	}
+	if valuer, ok := value.(driver.Valuer); ok {
+		if converted, err := valuer.Value(); err == nil {
+			return wireValue(converted)
+		}
+	}
+	if timestamp, ok := value.(time.Time); ok {
+		return timestamp.Format(time.RFC3339Nano)
+	}
+	return fmt.Sprint(value)
 }

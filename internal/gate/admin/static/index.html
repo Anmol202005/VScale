@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141414"><meta name="description" content="VScale database console. Inspect PostgreSQL shards, live topology, sessions, and gateway activity.">
+<title>VScale · Database console</title>
+<link rel="icon" href="/assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#viewContent">Skip to content</a>
+<header class="topbar">
+<a class="brand" href="#overview" aria-label="VScale overview"><img src="/assets/mark.svg" alt="" width="26" height="26"><span>VScale</span></a>
+<div class="project-context"><span class="context-label">Local workspace</span><span class="context-slash">/</span><span data-icon="database" aria-hidden="true"></span><strong id="workspaceName">PostgreSQL cluster</strong><span class="environment">Development</span></div>
+<a class="header-docs" href="https://github.com/Anmol202005/VScale#readme" target="_blank" rel="noreferrer">Documentation <span data-icon="external" aria-hidden="true"></span></a>
+</header>
+<aside class="sidebar">
+<div class="sidebar-heading">Database</div>
+<nav aria-label="Main navigation">
+<a href="#overview" data-view="overview"><span data-icon="overview" aria-hidden="true"></span>Overview</a>
+<a href="#shards" data-view="shards"><span data-icon="layers" aria-hidden="true"></span>Shards<span class="nav-count" id="navShards">—</span></a>
+<a href="#topology" data-view="topology"><span data-icon="network" aria-hidden="true"></span>Topology</a>
+<a href="#sessions" data-view="sessions"><span data-icon="activity" aria-hidden="true"></span>Sessions<span class="nav-count" id="navSessions">—</span></a>
+<a href="#schema" data-view="schema"><span data-icon="table" aria-hidden="true"></span>VSchema</a>
+<a href="#query" data-view="query"><span data-icon="terminal" aria-hidden="true"></span>Query console</a>
+<a href="#gateway" data-view="gateway"><span data-icon="server" aria-hidden="true"></span>Gateway</a>
+</nav>
+<div class="sidebar-bottom"><a href="https://github.com/Anmol202005/VScale" target="_blank" rel="noreferrer"><span data-icon="github" aria-hidden="true"></span>Source on GitHub<span data-icon="external" aria-hidden="true"></span></a><div class="sidebar-engine"><span data-icon="database" aria-hidden="true"></span><div><strong>PostgreSQL proxy</strong><small>Local development</small></div></div></div>
+</aside>
+<div class="shell">
+<main>
+<div class="breadcrumb"><span>Database</span><span>/</span><strong id="breadcrumb">Overview</strong></div>
+<div class="page-heading"><div><h1 id="pageTitle">Overview</h1><p id="pageDescription">Live routing and gateway activity.</p></div><div class="page-actions"><span id="connectionBadge" class="pill neutral"><span class="dot"></span> Connecting</span><button id="refreshButton" class="button" type="button"><span id="refreshIcon" data-icon="refresh" aria-hidden="true"></span> Refresh</button></div></div>
+<div class="error-banner" id="errorBanner" role="alert" hidden></div>
+<div class="toolbar"><div class="live-label"><span class="dot green" id="liveDot"></span><strong id="liveText">Live updates</strong><span class="muted" id="lastUpdated">Waiting for snapshot</span></div><div class="toolbar-actions"><label class="search"><span data-icon="search" aria-hidden="true"></span><input id="filter" type="search" placeholder="Filter cluster data…" aria-label="Filter cluster data"><kbd>/</kbd></label><button class="icon-button" id="pauseButton" type="button" aria-label="Pause live updates" title="Pause live updates"><span data-icon="pause" aria-hidden="true"></span></button><button class="button small" id="exportButton" type="button"><span data-icon="download" aria-hidden="true"></span> Export</button></div></div>
+<div id="viewContent" aria-busy="true" tabindex="-1"><div class="loading"><span class="loading-dot"></span>Connecting to the gateway…</div></div>
+<footer class="main-footer"><span>VScale <span class="footer-separator">/</span> Database console</span><span id="footerStatus">Refreshes every 5 seconds</span></footer>
+</main>
+</div>
+<template id="queryTemplate"><section class="panel query-panel"><div class="panel-heading"><div><h2>SQL editor <span class="pill neutral">Live cluster</span></h2><p>One statement per request. Writes modify your database.</p></div><span class="key-hint"><kbd>⌘</kbd> <kbd>↵</kbd> to run</span></div><div class="query-presets"><span class="preset-label">Examples</span><button data-sql="SELECT * FROM users ORDER BY id LIMIT 20;">Browse users</button><button data-sql="SELECT COUNT(*) FROM users;">Count rows</button><button data-sql="SELECT * FROM users WHERE id = 1;">Point query</button></div><label for="sqlEditor" class="sr-only">SQL statement</label><div class="editor"><span class="line-number">1</span><textarea id="sqlEditor" spellcheck="false" autocomplete="off">SELECT * FROM users ORDER BY id LIMIT 20;</textarea></div><div class="query-controls"><span class="muted">Connected through the VScale gateway</span><button id="runQuery" class="button primary" type="button">Run query</button></div></section><div id="queryResults" aria-live="polite"><div class="query-empty"><span class="empty-terminal">&gt;_</span><h3>No results yet</h3><p>Run a statement to inspect its result.</p></div></div><section class="panel query-history"><div class="panel-heading"><h2>Query history</h2><span class="muted">This tab · last 10 queries</span></div><div id="historyList" class="empty">No queries in this session.</div></section></template>
+</body>
+</html>

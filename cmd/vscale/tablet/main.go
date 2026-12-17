@@ -9,8 +9,8 @@ import (
 
 	"github.com/joho/godotenv"
 
-	"github.com/Anmol202005/VScale/internal/tablet/server"
 	"github.com/Anmol202005/VScale/internal/tablet/metadata"
+	"github.com/Anmol202005/VScale/internal/tablet/server"
 	"github.com/Anmol202005/VScale/internal/topology"
 )
 
@@ -54,13 +54,13 @@ func main() {
 	defer regCancel()
 
 	etcdCli, err := topology.Register(regCtx, etcdEndpoints, etcdPrefix, meta.Alias(), topology.Tablet{
-		Cell:     meta.Cell,
-		Keyspace: meta.Keyspace,
-		Shard:    meta.Shard,
-		Type:     meta.Type.String(),
-		Addr:     fmt.Sprintf("%s:%d", meta.Hostname, meta.GRPCPort),
+		Cell:          meta.Cell,
+		Keyspace:      meta.Keyspace,
+		Shard:         meta.Shard,
+		Type:          meta.Type.String(),
+		Addr:          fmt.Sprintf("%s:%d", meta.Hostname, meta.GRPCPort),
 		KeyRangeStart: meta.KeyRangeStart,
-        KeyRangeEnd:   meta.KeyRangeEnd,
+		KeyRangeEnd:   meta.KeyRangeEnd,
 	}, 10)
 	if err != nil {
 		log.Fatalf("failed to register with etcd: %v", err)

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"sync"
 
-	pb "github.com/Anmol202005/VScale/proto/tablet"
 	"github.com/Anmol202005/VScale/internal/gate/aggregate"
 	"github.com/Anmol202005/VScale/internal/gate/client"
 	"github.com/Anmol202005/VScale/internal/gate/router"
 	"github.com/Anmol202005/VScale/internal/gate/session"
+	pb "github.com/Anmol202005/VScale/proto/tablet"
 )
 
 var (
@@ -99,7 +99,7 @@ func (c *Coordinator) Execute(ctx context.Context, sess *session.Session, sql st
 	if err != nil {
 		return nil, fmt.Errorf("coordinator: routing failed: %w", err)
 	}
-	if len(result.Tablets) == 0 && !result.Scatter {
+	if len(result.Tablets) == 0 {
 		return nil, ErrNoTabletsAvailable
 	}
 
@@ -141,11 +141,16 @@ func (c *Coordinator) beginOnTablet(ctx context.Context, tc *client.TabletClient
 
 func (c *Coordinator) executeScatter(ctx context.Context, sess *session.Session, sql string, tablets []*client.TabletClient) (*pb.QueryResponse, error) {
 
-	
-	plan, _ := aggregate.ExtractPlan(sql)
+	plan, err := aggregate.ExtractPlan(sql)
+	if err != nil {
+		return nil, err
+	}
 	execSQL := sql
 	if plan != nil && plan.NeedsShardRewrite() {
-		execSQL, _ = aggregate.StripForScatter(sql)
+		execSQL, err = aggregate.StripForScatter(sql)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var mu sync.Mutex
@@ -180,7 +185,7 @@ func (c *Coordinator) executeScatter(ctx context.Context, sess *session.Session,
 		return nil, firstErr
 	}
 
-	if plan != nil && (plan.HasAgg || plan.Distinct || len(plan.OrderBy) > 0 || plan.Limit >= 0) {
+	if plan != nil && (plan.HasAgg || plan.Distinct || len(plan.OrderBy) > 0 || plan.Limit >= 0 || plan.Offset > 0) {
 		merged, err := aggregate.MergeScatterResponses(plan, merged)
 		if err != nil {
 			_ = c.rollbackAll(ctx, sess)

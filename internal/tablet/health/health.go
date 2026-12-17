@@ -2,10 +2,10 @@ package health
 
 import (
 	"context"
-	"time"
 	"fmt"
-	"github.com/Anmol202005/VScale/internal/tablet/pool"
 	"github.com/Anmol202005/VScale/internal/tablet/executor"
+	"github.com/Anmol202005/VScale/internal/tablet/pool"
+	"time"
 )
 
 type Status struct {
@@ -29,21 +29,21 @@ func (m *Monitor) Check(ctx context.Context, p *pool.Pool) Status {
 
 	if err := m.pool.GetDB().Ping(ctx); err != nil {
 		return Status{
-			Healthy: false,
-			Reason: "postgres unreachable: " + err.Error(),
+			Healthy:   false,
+			Reason:    "postgres unreachable: " + err.Error(),
 			CheckedAt: time.Now(),
 		}
 	}
-    stat := m.pool.GetDB().Stat()
-    acquired := stat.AcquiredConns()
-	maxOpenTxns := p.MaxConns() 
+	stat := m.pool.GetDB().Stat()
+	acquired := stat.AcquiredConns()
+	maxOpenTxns := p.MaxConns()
 
 	if acquired > maxOpenTxns {
 		return Status{Healthy: false, Reason: fmt.Sprintf("too many open transactions: %d", acquired), CheckedAt: time.Now()}
 	}
 
 	return Status{
-		Healthy: true,
+		Healthy:   true,
 		CheckedAt: time.Now(),
 	}
 }

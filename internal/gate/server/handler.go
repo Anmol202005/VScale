@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 
-	pb "github.com/Anmol202005/VScale/proto/tablet"
 	"github.com/Anmol202005/VScale/internal/gate/gateway"
+	pb "github.com/Anmol202005/VScale/proto/tablet"
 )
 
 type VTGateHandler struct {

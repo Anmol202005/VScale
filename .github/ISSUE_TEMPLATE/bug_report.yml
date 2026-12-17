@@ -1,0 +1,25 @@
+name: Bug report
+description: Report an unexpected result or failure.
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Expected and actual behavior
+      description: Include the SQL and routing configuration when relevant. Remove private data.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Prefer a minimal example against the local demo cluster.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Commit, OS, Go version, PostgreSQL version, and relevant configuration. Never include credentials.
+    validations:
+      required: true

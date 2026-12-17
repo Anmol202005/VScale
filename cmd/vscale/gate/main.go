@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -56,7 +57,11 @@ func main() {
 
 	listenAddr := ":" + strconv.Itoa(port)
 	pgwireAddr := ":" + pgwirePortStr
-	adminAddr := ":" + adminPortStr
+	adminHost := os.Getenv("ADMIN_HOST")
+	if adminHost == "" {
+		adminHost = "127.0.0.1"
+	}
+	adminAddr := net.JoinHostPort(adminHost, adminPortStr)
 
 	srv, err := server.New(listenAddr, etcdEndpoints, etcdPrefix, vschemaPath, pgwireAddr, adminAddr)
 	if err != nil {

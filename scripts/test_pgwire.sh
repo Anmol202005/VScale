@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -o pipefail
 
-PG_USER="tomato"
+PG_USER="${PG_USER:-$(whoami)}"
 PG_HOST="localhost"
 PG_PORT="5432"
 SHARD0_DB="vscale_shard0"

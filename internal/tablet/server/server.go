@@ -1,22 +1,24 @@
 package server
 
 import (
-	"time"
-	"google.golang.org/grpc"
 	"context"
 	"fmt"
-	"net"
 	"github.com/Anmol202005/VScale/internal/tablet/executor"
+	"github.com/Anmol202005/VScale/internal/tablet/metadata"
 	"github.com/Anmol202005/VScale/internal/tablet/pool"
 	pb "github.com/Anmol202005/VScale/proto/tablet"
-	"github.com/Anmol202005/VScale/internal/tablet/metadata"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
+	"net"
+	"time"
 )
+
 type Server struct {
 	grpcServer *grpc.Server
-	port int
+	port       int
 
 	pool *pool.Pool
+	tx   *executor.TxManager
 }
 
 func NewServer(port int, connString string, meta *metadata.TabletMetadata) (*Server, error) {
@@ -27,13 +29,15 @@ func NewServer(port int, connString string, meta *metadata.TabletMetadata) (*Ser
 		return nil, fmt.Errorf("failed to create pool: %w", err)
 	}
 
-	handler := NewTabletHandler(executor.NewExecutor(p, executor.NewTxManager(p, 30*time.Second), meta.Type), meta)
+	tx := executor.NewTxManager(p, 300*time.Second)
+	handler := NewTabletHandler(executor.NewExecutor(p, tx, meta.Type), meta)
 
 	pb.RegisterTabletServiceServer(grpcServer, handler)
 	return &Server{
 		grpcServer: grpcServer,
-		port: port,
-		pool: p,
+		port:       port,
+		pool:       p,
+		tx:         tx,
 	}, nil
 }
 
@@ -47,4 +51,6 @@ func (s *Server) Start() error {
 
 func (s *Server) Stop() {
 	s.grpcServer.Stop()
+	s.tx.Close()
+	s.pool.Close()
 }

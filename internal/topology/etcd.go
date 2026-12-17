@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"sync"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -41,6 +42,7 @@ func (t *EtcdTopology) Tablets() []Tablet {
 	for _, tab := range t.tablets {
 		out = append(out, tab)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Addr < out[j].Addr })
 	return out
 }
 
@@ -51,6 +53,7 @@ func (t *EtcdTopology) Watch(ctx context.Context, onUpdate func([]Tablet)) error
 	}
 
 	t.mu.Lock()
+	t.tablets = make(map[string]Tablet)
 	for _, kv := range getResp.Kvs {
 		var tab Tablet
 		if err := json.Unmarshal(kv.Value, &tab); err != nil {
@@ -62,7 +65,7 @@ func (t *EtcdTopology) Watch(ctx context.Context, onUpdate func([]Tablet)) error
 	t.mu.Unlock()
 	onUpdate(t.Tablets())
 
-	watchChan := t.client.Watch(ctx, t.prefix, clientv3.WithPrefix())
+	watchChan := t.client.Watch(ctx, t.prefix, clientv3.WithPrefix(), clientv3.WithRev(getResp.Header.Revision+1))
 	for wresp := range watchChan {
 		if wresp.Err() != nil {
 			return fmt.Errorf("topology: watch error: %w", wresp.Err())

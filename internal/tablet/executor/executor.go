@@ -1,24 +1,24 @@
 package executor
 
 import (
-	"errors"
 	"context"
-	"github.com/Anmol202005/VScale/internal/tablet/pool"
+	"errors"
 	"github.com/Anmol202005/VScale/internal/parser"
 	"github.com/Anmol202005/VScale/internal/tablet/metadata"
+	"github.com/Anmol202005/VScale/internal/tablet/pool"
 )
 
 var ErrReadOnly = errors.New("executor: this tablet is read-only (type=" +
 	" REPLICA/RDONLY), writes are not permitted")
 
 type Executor struct {
-	pool *pool.Pool
-	tx *TxManager
+	pool       *pool.Pool
+	tx         *TxManager
 	tabletType metadata.TabletType
 }
 
 type Result struct {
-	SQL		  string
+	SQL          string
 	Columns      []string
 	Rows         [][]any
 	RowsAffected int64
@@ -26,8 +26,8 @@ type Result struct {
 
 func NewExecutor(pool *pool.Pool, tx *TxManager, tabletType metadata.TabletType) *Executor {
 	return &Executor{
-		pool: pool,
-		tx: tx,
+		pool:       pool,
+		tx:         tx,
 		tabletType: tabletType,
 	}
 }
@@ -101,7 +101,7 @@ func (e *Executor) ExecuteSQL(ctx context.Context, query string, txID int64) ([]
 
 	return results, txID, nil
 }
-	
+
 func (e *Executor) Execute(ctx context.Context, query string) (*Result, error) {
 	tag, err := e.pool.GetDB().Exec(ctx, query)
 	if err != nil {
@@ -124,9 +124,9 @@ func (e *Executor) Query(ctx context.Context, query string) (*Result, error) {
 	fields := rows.FieldDescriptions()
 
 	result := &Result{
-		SQL:     query,
-		Columns: make([]string, len(fields)),
-		Rows:    make([][]any, 0),
+		SQL:          query,
+		Columns:      make([]string, len(fields)),
+		Rows:         make([][]any, 0),
 		RowsAffected: rows.CommandTag().RowsAffected(),
 	}
 
@@ -147,5 +147,6 @@ func (e *Executor) Query(ctx context.Context, query string) (*Result, error) {
 		return nil, err
 	}
 
+	result.RowsAffected = rows.CommandTag().RowsAffected()
 	return result, nil
 }

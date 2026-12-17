@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	pb "github.com/Anmol202005/VScale/proto/tablet"
 	"github.com/Anmol202005/VScale/internal/gate/admin"
 	"github.com/Anmol202005/VScale/internal/gate/coordinator"
 	"github.com/Anmol202005/VScale/internal/gate/gateway"
@@ -17,6 +16,7 @@ import (
 	"github.com/Anmol202005/VScale/internal/gate/session"
 	"github.com/Anmol202005/VScale/internal/topology"
 	"github.com/Anmol202005/VScale/internal/vschema"
+	pb "github.com/Anmol202005/VScale/proto/tablet"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 )
@@ -29,6 +29,7 @@ type Server struct {
 	cancelWatch context.CancelFunc
 	pgwire      *pgwire.Server
 	admin       *admin.Server
+	sessMgr     *session.Manager
 }
 
 func New(listenAddr string, etcdEndpoints []string, etcdPrefix string, vschemaPath string, pgwireAddr string, adminAddr string) (*Server, error) {
@@ -62,6 +63,9 @@ func New(listenAddr string, etcdEndpoints []string, etcdPrefix string, vschemaPa
 	pws := pgwire.NewServer(pgwireAddr, gw)
 	if err := pws.Listen(); err != nil {
 		cancel()
+		sm.Close()
+		r.Close()
+		topo.Close()
 		return nil, fmt.Errorf("server: pgwire: %w", err)
 	}
 
@@ -75,6 +79,7 @@ func New(listenAddr string, etcdEndpoints []string, etcdPrefix string, vschemaPa
 		cancelWatch: cancel,
 		pgwire:      pws,
 		admin:       adm,
+		sessMgr:     sm,
 	}, nil
 }
 
@@ -108,6 +113,8 @@ func (s *Server) Serve() error {
 
 func (s *Server) Close() error {
 	s.cancelWatch()
+	s.grpcServer.Stop()
+	s.sessMgr.Close()
 	s.pgwire.Close()
 	s.admin.Close()
 	s.router.Close()

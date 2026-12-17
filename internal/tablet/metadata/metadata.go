@@ -44,7 +44,7 @@ type TabletMetadata struct {
 	Shard    string
 	Type     TabletType
 
-	MaxConns int32 
+	MaxConns int32
 
 	Hostname string
 	GRPCPort int
